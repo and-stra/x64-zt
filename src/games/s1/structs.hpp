@@ -1091,12 +1091,10 @@ namespace zonetool::s1
 		MTL_WORLDVERT_T4N1 = 0x6,
 		MTL_WORLDVERT_T4N2 = 0x7,
 		MTL_WORLDVERT_T4N3 = 0x8,
-		MTL_WORLDVERT_T5N1 = 0x9,
-		MTL_WORLDVERT_T5N2 = 0xA,
-		MTL_WORLDVERT_T5N3 = 0xB,
-		// AW maps (mp_torqued, mp_dam) use 14 on 5-layer techniques with a normal map per layer
-		// (l_sm_lmpb_r0..nl0.._b4..nl4..): the formats H1 has after T5N3 - T4N4, T5N4, T5N5
-		MTL_WORLDVERT_T4N4 = 0xC,
+		MTL_WORLDVERT_T4N4 = 0x9,
+		MTL_WORLDVERT_T5N1 = 0xA,
+		MTL_WORLDVERT_T5N2 = 0xB,
+		MTL_WORLDVERT_T5N3 = 0xC,
 		MTL_WORLDVERT_T5N4 = 0xD,
 		MTL_WORLDVERT_T5N5 = 0xE,
 		MTL_WORLDVERT_COUNT = 0xF,
