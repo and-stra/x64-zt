@@ -534,6 +534,9 @@ namespace zonetool::s1
 				{zonetool::s1::MTL_WORLDVERT_T5N1, zonetool::h1::MTL_WORLDVERT_T5N1D0},
 				{zonetool::s1::MTL_WORLDVERT_T5N2, zonetool::h1::MTL_WORLDVERT_T5N2D0},
 				{zonetool::s1::MTL_WORLDVERT_T5N3, zonetool::h1::MTL_WORLDVERT_T5N3D0},
+				{zonetool::s1::MTL_WORLDVERT_T4N4, zonetool::h1::MTL_WORLDVERT_T4N4D0},
+				{zonetool::s1::MTL_WORLDVERT_T5N4, zonetool::h1::MTL_WORLDVERT_T5N4D0},
+				{zonetool::s1::MTL_WORLDVERT_T5N5, zonetool::h1::MTL_WORLDVERT_T5N5D0},
 			};
 
 			template <typename T, typename S>
