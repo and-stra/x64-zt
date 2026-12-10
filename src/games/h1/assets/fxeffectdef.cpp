@@ -1,4 +1,4 @@
-#include <std_include.hpp>
+﻿#include <std_include.hpp>
 #include "fxeffectdef.hpp"
 
 //#define DUMP_JSON
@@ -478,6 +478,8 @@ namespace zonetool::h1
 				return;
 
 			std::array<ordered_json, elem_type_count> categorized_data{};
+			for (auto& category : categorized_data)
+				category = ::json::array();
 
 			for (const auto& item : data)
 			{
@@ -1827,3 +1829,5 @@ namespace zonetool::h1
 #endif
 	}
 }
+
+
