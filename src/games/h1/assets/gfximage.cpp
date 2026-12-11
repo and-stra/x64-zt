@@ -314,6 +314,18 @@ namespace zonetool::h1
 
 		read.close();
 
+		auto has_pixels = false;
+		for (auto i = 0; i < 4; i++)
+		{
+			has_pixels |= get_streamed_image_pixels_path(name, i).has_value();
+		}
+
+		if (!has_pixels)
+		{
+			ZONETOOL_FATAL("streamed image \"%s\" has no _streamN.pixels files - the dump is incomplete "
+				"(was its pak found?)", name.data());
+		}
+
 		return asset;
 	}
 
@@ -509,9 +521,15 @@ namespace zonetool::h1
 			std::ifstream imagefile;
 			imagefile.open(imagefile_path, std::ios::binary);
 
-			if (!imagefile.is_open() || stream_file->offset == 0 || stream_file->offsetEnd == 0)
+			if (stream_file->offset == 0 || stream_file->offsetEnd == 0)
 			{
 				continue;
+			}
+
+			if (!imagefile.is_open())
+			{
+				ZONETOOL_FATAL("streamed image \"%s\": stream %u needs \"%s\", which was not found "
+					"(make the pak visible to the dump)", image->name, i, imagefile_path);
 			}
 
 			std::string buffer;

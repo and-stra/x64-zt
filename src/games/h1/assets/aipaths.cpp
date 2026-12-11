@@ -359,6 +359,24 @@ namespace zonetool::h1
 		asset->nodeTree = mem->allocate<pathnode_tree_t>(2 * asset->nodeCount);
 		build_node_tree(asset, node_indexes, asset->nodeCount);
 
+		// the engine treats these as a nodeCount x nodeCount bit matrix (vis) plus one byte per
+		// node (zones) and a few bytes of per-node search state; leaving them null crashes the
+		// game while it initialises the map (seen at h1_mp64_ship+0x3F6870). zone_memory is
+		// VirtualAlloc'd, so the arrays come back zeroed.
+		const auto vis_bytes = static_cast<int>(asset->nodeCount * ((asset->nodeCount + 7) / 8));
+		asset->version = 14;
+		asset->parentIndexResolved = 1;
+		asset->visBytes = vis_bytes;
+		asset->pathVis = mem->allocate<unsigned char>(static_cast<std::size_t>(vis_bytes));
+		asset->exposureBytes = vis_bytes;
+		asset->pathExposure = mem->allocate<unsigned char>(static_cast<std::size_t>(vis_bytes));
+		asset->noPeekVisBytes = vis_bytes;
+		asset->pathNoPeekVis = mem->allocate<unsigned char>(static_cast<std::size_t>(vis_bytes));
+		asset->zonesBytes = static_cast<int>(asset->nodeCount);
+		asset->pathZones = mem->allocate<unsigned char>(asset->nodeCount);
+		asset->dynStatesBytes = static_cast<int>(asset->nodeCount * 4);
+		asset->pathDynStates = mem->allocate<unsigned char>(static_cast<std::size_t>(asset->nodeCount) * 4);
+
 		return asset;
 	}
 
