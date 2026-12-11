@@ -72,6 +72,371 @@ namespace zonetool::h1
 				image->mapType = MAPTYPE_ARRAY;
 			}
 		}
+
+		std::size_t get_max_image_size()
+		{
+			static const auto size = std::stoull(utils::flags::get_flag("max_image_size").value_or("0"));
+			return size;
+		}
+
+		std::size_t get_pixel_size(const DXGI_FORMAT format, const std::size_t width, const std::size_t height)
+		{
+			std::size_t row_pitch{};
+			std::size_t slice_pitch{};
+			if (FAILED(DirectX::ComputePitch(format, width, height, row_pitch, slice_pitch)))
+			{
+				return 0;
+			}
+
+			return slice_pitch;
+		}
+
+		bool can_limit_image(const GfxImage* image)
+		{
+			return image->mapType == MAPTYPE_2D && image->numElements <= 1 && image->depth <= 1
+				&& image->semantic != 11 && !is_map_image(image->name);
+		}
+
+		DXGI_FORMAT get_decompressed_format(const DXGI_FORMAT format)
+		{
+			switch (format)
+			{
+			case DXGI_FORMAT_BC1_TYPELESS:
+			case DXGI_FORMAT_BC1_UNORM:
+			case DXGI_FORMAT_BC2_TYPELESS:
+			case DXGI_FORMAT_BC2_UNORM:
+			case DXGI_FORMAT_BC3_TYPELESS:
+			case DXGI_FORMAT_BC3_UNORM:
+			case DXGI_FORMAT_BC7_TYPELESS:
+			case DXGI_FORMAT_BC7_UNORM:
+				return DXGI_FORMAT_R8G8B8A8_UNORM;
+			case DXGI_FORMAT_BC1_UNORM_SRGB:
+			case DXGI_FORMAT_BC2_UNORM_SRGB:
+			case DXGI_FORMAT_BC3_UNORM_SRGB:
+			case DXGI_FORMAT_BC7_UNORM_SRGB:
+				return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+			case DXGI_FORMAT_BC4_TYPELESS:
+			case DXGI_FORMAT_BC4_UNORM:
+				return DXGI_FORMAT_R8_UNORM;
+			case DXGI_FORMAT_BC4_SNORM:
+				return DXGI_FORMAT_R8_SNORM;
+			case DXGI_FORMAT_BC5_TYPELESS:
+			case DXGI_FORMAT_BC5_UNORM:
+				return DXGI_FORMAT_R8G8_UNORM;
+			case DXGI_FORMAT_BC5_SNORM:
+				return DXGI_FORMAT_R8G8_SNORM;
+			case DXGI_FORMAT_BC6H_TYPELESS:
+			case DXGI_FORMAT_BC6H_UF16:
+			case DXGI_FORMAT_BC6H_SF16:
+				return DXGI_FORMAT_R32G32B32A32_FLOAT;
+			default:
+				return DXGI_FORMAT_R8G8B8A8_UNORM;
+			}
+		}
+
+		bool rebuild_levels(const DirectX::ScratchImage& source, const std::size_t width, const std::size_t height,
+			const std::size_t level_count, DirectX::ScratchImage& result)
+		{
+			const auto format = source.GetMetadata().format;
+			const auto* top = source.GetImage(0, 0, 0);
+
+			DirectX::ScratchImage working;
+			if (DirectX::IsCompressed(format))
+			{
+				if (FAILED(DirectX::Decompress(*top, get_decompressed_format(format), working)))
+				{
+					return false;
+				}
+			}
+			else
+			{
+				if (FAILED(working.Initialize2D(format, top->width, top->height, 1, 1)))
+				{
+					return false;
+				}
+
+				std::memcpy(working.GetImage(0, 0, 0)->pixels, top->pixels, top->slicePitch);
+			}
+
+			DirectX::ScratchImage resized;
+			if (FAILED(DirectX::Resize(*working.GetImage(0, 0, 0), width, height,
+				DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized)))
+			{
+				return false;
+			}
+
+			DirectX::ScratchImage levels;
+			if (FAILED(DirectX::GenerateMipMaps(*resized.GetImage(0, 0, 0),
+				DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC, level_count, levels)))
+			{
+				return false;
+			}
+
+			if (!DirectX::IsCompressed(format))
+			{
+				result = std::move(levels);
+				return true;
+			}
+
+			return SUCCEEDED(DirectX::Compress(levels.GetImages(), levels.GetImageCount(), levels.GetMetadata(),
+				format, DirectX::TEX_COMPRESS_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, result));
+		}
+
+		std::optional<DirectX::ScratchImage> limit_size(DirectX::ScratchImage source, const std::string& name)
+		{
+			const auto max_size = get_max_image_size();
+			const auto& metadata = source.GetMetadata();
+			if (!max_size || std::max(metadata.width, metadata.height) <= max_size)
+			{
+				return {};
+			}
+
+			auto first_level = 0u;
+			auto width = metadata.width;
+			auto height = metadata.height;
+			while (std::max(width, height) > max_size)
+			{
+				width = std::max<std::size_t>(1, width / 2);
+				height = std::max<std::size_t>(1, height / 2);
+				first_level++;
+			}
+
+			const auto level_count = metadata.mipLevels;
+			const auto remaining = level_count > first_level ? level_count - first_level : 1;
+
+			DirectX::ScratchImage limited;
+			if (first_level < level_count && source.GetImage(first_level, 0, 0)->width == width
+				&& source.GetImage(first_level, 0, 0)->height == height
+				&& SUCCEEDED(limited.Initialize2D(metadata.format, width, height, 1, remaining)))
+			{
+				for (auto level = first_level; level < level_count; level++)
+				{
+					const auto* level_image = source.GetImage(level, 0, 0);
+					std::memcpy(limited.GetImage(level - first_level, 0, 0)->pixels, level_image->pixels, level_image->slicePitch);
+				}
+			}
+			else if (!rebuild_levels(source, width, height, remaining, limited))
+			{
+				ZONETOOL_WARNING("Cannot limit the size of image \"%s\"", name.data());
+				return {};
+			}
+
+			ZONETOOL_INFO("Limited image \"%s\" to %zux%zu (%zu levels)", name.data(), width, height, remaining);
+			return limited;
+		}
+
+		std::optional<DirectX::ScratchImage> read_streamed_levels(const GfxImage* image,
+			const std::array<std::optional<std::string>, 4>& paths)
+		{
+			const auto format = image->imageFormat;
+			auto top = -1;
+			auto level_count = 0u;
+			for (auto i = 0; i < 4; i++)
+			{
+				const auto count = static_cast<unsigned int>(image->streams[i].levelCountAndSize.levelCount);
+				if (count)
+				{
+					top = i;
+					level_count = std::max(level_count, count);
+				}
+			}
+
+			if (top < 0 || !paths[0].has_value())
+			{
+				return {};
+			}
+
+			const auto top_width = static_cast<std::size_t>(image->streams[top].width);
+			const auto top_height = static_cast<std::size_t>(image->streams[top].height);
+
+			DirectX::ScratchImage levels;
+			if (FAILED(levels.Initialize2D(format, top_width, top_height, 1, level_count)))
+			{
+				return {};
+			}
+
+			auto next_top = level_count;
+			for (auto i = 0; i < 4; i++)
+			{
+				const auto count = static_cast<unsigned int>(image->streams[i].levelCountAndSize.levelCount);
+				if (!count)
+				{
+					continue;
+				}
+
+				if (!paths[i].has_value())
+				{
+					return {};
+				}
+
+				const auto level = level_count - count;
+				if (level >= next_top
+					|| static_cast<std::size_t>(image->streams[i].width) != std::max<std::size_t>(1, top_width >> level)
+					|| static_cast<std::size_t>(image->streams[i].height) != std::max<std::size_t>(1, top_height >> level))
+				{
+					return {};
+				}
+
+				const auto block = utils::io::read_file(paths[i].value());
+				std::size_t offset{};
+				for (auto block_level = level; block_level < next_top; block_level++)
+				{
+					const auto size = get_pixel_size(format, std::max<std::size_t>(1, top_width >> block_level),
+						std::max<std::size_t>(1, top_height >> block_level));
+					if (!size || offset + size > block.size())
+					{
+						return {};
+					}
+
+					std::memcpy(levels.GetImage(block_level, 0, 0)->pixels, block.data() + offset, size);
+					offset += size;
+				}
+
+				if (offset != block.size())
+				{
+					return {};
+				}
+
+				next_top = level;
+			}
+
+			return levels;
+		}
+
+		void write_streamed_levels(GfxImage* image, std::array<std::optional<std::string>, 4>& paths,
+			const DirectX::ScratchImage& levels, const std::string& name)
+		{
+			const auto& metadata = levels.GetMetadata();
+			const auto level_count = metadata.mipLevels;
+			const auto width = metadata.width;
+			const auto height = metadata.height;
+
+			auto base = 0u;
+			while (base + 1 < level_count && std::min(width >> base, height >> base) > 64)
+			{
+				base++;
+			}
+
+			base = std::min(base, 3u);
+
+			std::array<GfxImageStreamData, 4> streams{};
+			std::array<std::optional<std::string>, 4> new_paths{};
+			for (auto i = 0u; i <= base; i++)
+			{
+				const auto level = base - i;
+				std::string block;
+				std::size_t pixel_size{};
+				for (auto block_level = level; block_level < level_count; block_level++)
+				{
+					const auto* level_image = levels.GetImage(block_level, 0, 0);
+					if (i == 0 || block_level == level)
+					{
+						block.append(reinterpret_cast<const char*>(level_image->pixels), level_image->slicePitch);
+					}
+
+					pixel_size += level_image->slicePitch;
+				}
+
+				const auto path = filesystem::get_cache_path(utils::string::va("max_image_size\\%s_stream%u.pixels",
+					clean_name(name).data(), i));
+
+				if (utils::io::read_file(path) != block && !utils::io::write_file(path, block))
+				{
+					ZONETOOL_WARNING("Cannot write the stream %u of image \"%s\"", i, name.data());
+					return;
+				}
+
+				streams[i].width = static_cast<unsigned short>(std::max<std::size_t>(1, width >> level));
+				streams[i].height = static_cast<unsigned short>(std::max<std::size_t>(1, height >> level));
+				streams[i].levelCountAndSize.levelCount = static_cast<int>(level_count - level);
+				streams[i].levelCountAndSize.pixelSize = static_cast<int>(pixel_size);
+				new_paths[i] = path;
+			}
+
+			for (auto i = 0u; i < 4; i++)
+			{
+				image->streams[i] = streams[i];
+			}
+
+			image->dataLen1 = 0;
+			image->dataLen2 = static_cast<unsigned int>(levels.GetPixelsSize());
+			paths = new_paths;
+		}
+
+		void limit_streamed_image_size(GfxImage* image, std::array<std::optional<std::string>, 4>& paths,
+			const std::string& name)
+		{
+			if (!can_limit_image(image))
+			{
+				return;
+			}
+
+			auto levels = read_streamed_levels(image, paths);
+			if (!levels)
+			{
+				return;
+			}
+
+			if (auto limited = limit_size(std::move(*levels), name))
+			{
+				write_streamed_levels(image, paths, *limited, name);
+			}
+		}
+
+		void limit_image_size(GfxImage* image, zone_memory* mem, const std::string& name)
+		{
+			if (!can_limit_image(image) || image->streamed || !image->pixelData || !image->dataLen1
+				|| !image->width || !image->height)
+			{
+				return;
+			}
+
+			const auto level_count = static_cast<std::size_t>(std::max<int>(1, image->levelCount));
+			DirectX::ScratchImage source;
+			if (FAILED(source.Initialize2D(image->imageFormat, image->width, image->height, 1, level_count)))
+			{
+				return;
+			}
+
+			std::size_t offset{};
+			for (auto level = 0u; level < level_count; level++)
+			{
+				const auto* level_image = source.GetImage(level, 0, 0);
+				if (offset + level_image->slicePitch > image->dataLen1)
+				{
+					return;
+				}
+
+				std::memcpy(level_image->pixels, image->pixelData + offset, level_image->slicePitch);
+				offset += level_image->slicePitch;
+			}
+
+			if (offset != image->dataLen1)
+			{
+				return;
+			}
+
+			auto limited = limit_size(std::move(source), name);
+			if (!limited)
+			{
+				return;
+			}
+
+			const auto& metadata = limited->GetMetadata();
+			const auto size = limited->GetPixelsSize();
+			image->pixelData = mem->allocate<unsigned char>(size);
+			std::memcpy(image->pixelData, limited->GetPixels(), size);
+			image->width = static_cast<unsigned short>(metadata.width);
+			image->height = static_cast<unsigned short>(metadata.height);
+			image->levelCount = static_cast<unsigned char>(metadata.mipLevels);
+			image->dataLen1 = static_cast<unsigned int>(size);
+			image->dataLen2 = static_cast<unsigned int>(size);
+
+			if (image->levelCount <= 1)
+			{
+				image->flags |= IMAGE_FLAG_NOMIPMAPS;
+			}
+		}
 	}
 
 	namespace iwi
@@ -378,12 +743,14 @@ namespace zonetool::h1
 		this->asset_ = this->parse(name, mem);
 		if (this->asset_)
 		{
+			limit_image_size(this->asset_, mem, name);
 			return;
 		}
 
 		this->asset_ = this->parse_streamed_image(name, mem);
 		if (this->asset_)
 		{
+			limit_streamed_image_size(this->asset_, this->image_stream_blocks_paths, name);
 			return;
 		}
 
@@ -423,6 +790,7 @@ namespace zonetool::h1
 		if (parsed)
 		{
 			this->asset_ = parsed;
+			limit_image_size(this->asset_, mem, this->name_);
 		}
 	}
 
