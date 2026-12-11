@@ -128,13 +128,6 @@ namespace zonetool::h1
 	} \
 
 
-	std::unordered_map<std::string, unsigned short> waypoint_types =
-	{
-		{"stand", 13},
-		{"crouch", 14},
-		{"prone", 15},
-	};
-
 	float distance(float* a, float* b)
 	{
 		return std::sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
@@ -295,11 +288,6 @@ namespace zonetool::h1
 				node->constant.vLocalOrigin[2] = static_cast<float>(std::atof(origin_str[2].data()));
 			}
 
-			if (waypoint_types.contains(row->fields[2]))
-			{
-				node->constant.type = waypoint_types[row->fields[2]];
-			}
-
 			const auto angles_str = utils::string::split(row->fields[3], ' ');
 			if (angles_str.size() == 3)
 			{
@@ -359,23 +347,21 @@ namespace zonetool::h1
 		asset->nodeTree = mem->allocate<pathnode_tree_t>(2 * asset->nodeCount);
 		build_node_tree(asset, node_indexes, asset->nodeCount);
 
-		// the engine treats these as a nodeCount x nodeCount bit matrix (vis) plus one byte per
-		// node (zones) and a few bytes of per-node search state; leaving them null crashes the
-		// game while it initialises the map (seen at h1_mp64_ship+0x3F6870). zone_memory is
-		// VirtualAlloc'd, so the arrays come back zeroed.
-		const auto vis_bytes = static_cast<int>(asset->nodeCount * ((asset->nodeCount + 7) / 8));
-		asset->version = 14;
-		asset->parentIndexResolved = 1;
-		asset->visBytes = vis_bytes;
-		asset->pathVis = mem->allocate<unsigned char>(static_cast<std::size_t>(vis_bytes));
-		asset->exposureBytes = vis_bytes;
-		asset->pathExposure = mem->allocate<unsigned char>(static_cast<std::size_t>(vis_bytes));
-		asset->noPeekVisBytes = vis_bytes;
-		asset->pathNoPeekVis = mem->allocate<unsigned char>(static_cast<std::size_t>(vis_bytes));
-		asset->zonesBytes = static_cast<int>(asset->nodeCount);
-		asset->pathZones = mem->allocate<unsigned char>(asset->nodeCount);
-		asset->dynStatesBytes = static_cast<int>(asset->nodeCount * 4);
-		asset->pathDynStates = mem->allocate<unsigned char>(static_cast<std::size_t>(asset->nodeCount) * 4);
+		// HMW's own MW3 port (mp_courtyard_ss) ships version 0 with nodes and tree only, every
+		// derived array empty; version 26 with filled arrays hangs and with empty ones crashes.
+		asset->version = 0;
+		asset->parentIndexResolved = 0;
+		asset->visBytes = 0;
+		asset->pathVis = nullptr;
+		asset->exposureBytes = 0;
+		asset->pathExposure = nullptr;
+		asset->noPeekVisBytes = 0;
+		asset->pathNoPeekVis = nullptr;
+		asset->zoneCount = 0;
+		asset->zonesBytes = 0;
+		asset->pathZones = nullptr;
+		asset->dynStatesBytes = 0;
+		asset->pathDynStates = nullptr;
 
 		return asset;
 	}
@@ -715,6 +701,7 @@ namespace zonetool::h1
 
 	void path_data::dump(PathData* asset)
 	{
+		ZONETOOL_INFO("PathData %s: nodeCount=%u version=%u visBytes=%d tree=%d dynGroups=%d exposure=%d noPeek=%d zoneCount=%d zones=%d dynStates=%d parentResolved=%d", asset->name, asset->nodeCount, asset->version, asset->visBytes, asset->nodeTreeCount, asset->dynamicNodeGroupCount, asset->exposureBytes, asset->noPeekVisBytes, asset->zoneCount, asset->zonesBytes, asset->dynStatesBytes, asset->parentIndexResolved ? 1 : 0);
 		const auto path = asset->name + ".aipaths"s;
 
 		assetmanager::dumper dumper;
