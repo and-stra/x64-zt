@@ -277,7 +277,9 @@ namespace zonetool::h1
 			fread(buffer.data(), 1, buffer.size(), fp);
 			file.close();
 
-			const auto data = ordered_json::parse(buffer);
+			try
+			{
+				const auto data = ordered_json::parse(buffer);
 
 			auto* asset = mem->allocate<MaterialTechniqueSet>();
 
@@ -302,6 +304,12 @@ namespace zonetool::h1
 				if (technique_json.is_null())
 				{
 					continue;
+				}
+
+				if (!technique_json.is_object())
+				{
+					// an older dump wrote the technique names only (no passes): the binary .techset has them
+					throw std::runtime_error(std::string("technique \"") + technique_name + "\" is not an object");
 				}
 
 				const auto& passes_json = technique_json["passes"];
@@ -470,6 +478,15 @@ namespace zonetool::h1
 			}
 
 			return asset;
+			}
+			catch (const std::exception& error)
+			{
+				// N41: a techset JSON from another dumper generation (1 Dec: technique names as
+				// strings, no passes) throws out of the parse and killed the build
+				ZONETOOL_ERROR("techset \"%s\": %s cannot be read (%s); the build uses the .techset instead",
+					name.data(), path2.data(), error.what());
+				return nullptr;
+			}
 		}
 
 #ifdef DUMP_JSON
