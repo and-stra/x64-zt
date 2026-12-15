@@ -397,6 +397,60 @@ namespace iwi
 
 			return image;
 		}
+
+	// iw5 wavelet/bitmap normal map: x in luminance (r=g=b), y in a (icbm_rollupdoor_bump#0)
+	bool compress_rgba_normal_map(GfxImage* image)
+	{
+		const unsigned int width = image->width;
+		const unsigned int height = image->height;
+		const auto pixel_bytes = static_cast<std::size_t>(width) * height * 4;
+
+		if (image->dataLen < static_cast<int>(pixel_bytes))
+		{
+			ZONETOOL_FATAL("Something went horribly wrong converting normalmap \"%s\"", image->name);
+		}
+
+		std::vector<std::uint8_t> rgba(pixel_bytes);
+		std::memcpy(rgba.data(), image->pixelData, rgba.size());
+
+		for (std::size_t pixel = 0; pixel < rgba.size(); pixel += 4)
+		{
+			const auto x = rgba[pixel + 1];
+			const auto y = rgba[pixel + 3];
+
+			rgba[pixel + 0] = x;
+			rgba[pixel + 1] = y;
+			rgba[pixel + 2] = 128ui8;
+			rgba[pixel + 3] = 255ui8;
+		}
+
+		DirectX::Image dx_image{};
+		dx_image.width = width;
+		dx_image.height = height;
+		dx_image.format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		dx_image.pixels = rgba.data();
+		DirectX::ComputePitch(dx_image.format, dx_image.width, dx_image.height, dx_image.rowPitch, dx_image.slicePitch);
+
+		DirectX::ScratchImage compressed{};
+		if (FAILED(DirectX::Compress(dx_image, DXGI_FORMAT_BC5_SNORM, DirectX::TEX_COMPRESS_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, compressed)))
+		{
+			ZONETOOL_FATAL("Failed to compress normalmap \"%s\" to BC5", image->name);
+		}
+
+		const auto compressed_size = static_cast<unsigned int>(compressed.GetPixelsSize());
+		if (compressed_size > static_cast<unsigned int>(image->dataLen))
+		{
+			ZONETOOL_FATAL("Something went horribly wrong converting normalmap \"%s\"", image->name);
+		}
+
+		std::memcpy(image->pixelData, compressed.GetPixels(), compressed_size);
+		image->dataLen = static_cast<int>(compressed_size);
+		image->levelCount = 1;
+		image->imageFormat = DXGI_FORMAT_BC5_SNORM;
+
+		return true;
+	}
+
 	}
 
 	bool read_header(const std::string& name, const std::span<const std::uint8_t> bytes, iwx::GfxImageFileHeader& header)
@@ -412,6 +466,11 @@ namespace iwi
 		}
 
 		const auto* name = image->name;
+
+		if (image->imageFormat == DXGI_FORMAT_R8G8B8A8_UNORM)
+		{
+			return compress_rgba_normal_map(image);
+		}
 
 		if (image->imageFormat != DXGI_FORMAT_BC3_UNORM)
 		{
